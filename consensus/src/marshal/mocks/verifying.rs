@@ -23,6 +23,8 @@ pub struct MockVerifyingApp<B, S> {
     pub propose_result: Option<B>,
     /// The result returned by `verify`.
     pub verify_result: bool,
+    /// The result returned by `allows_reproposal` at every height.
+    pub allows_reproposal: bool,
     _phantom: PhantomData<S>,
 }
 
@@ -32,6 +34,7 @@ impl<B, S> MockVerifyingApp<B, S> {
         Self {
             propose_result: None,
             verify_result: true,
+            allows_reproposal: false,
             _phantom: PhantomData,
         }
     }
@@ -41,6 +44,7 @@ impl<B, S> MockVerifyingApp<B, S> {
         Self {
             propose_result: None,
             verify_result,
+            allows_reproposal: false,
             _phantom: PhantomData,
         }
     }
@@ -50,6 +54,18 @@ impl<B, S> MockVerifyingApp<B, S> {
         self.propose_result = Some(block);
         self
     }
+
+    /// Make `verify` reject every block.
+    pub fn with_verify_result_false(mut self) -> Self {
+        self.verify_result = false;
+        self
+    }
+
+    /// Allow re-proposing blocks at every height.
+    pub fn with_reproposal_allowed(mut self) -> Self {
+        self.allows_reproposal = true;
+        self
+    }
 }
 
 impl<B, S> Default for MockVerifyingApp<B, S> {
@@ -57,6 +73,7 @@ impl<B, S> Default for MockVerifyingApp<B, S> {
         Self {
             propose_result: None,
             verify_result: true,
+            allows_reproposal: false,
             _phantom: PhantomData,
         }
     }
@@ -86,6 +103,10 @@ where
         _ancestry: impl Ancestry<Self::Block>,
     ) -> bool {
         self.verify_result
+    }
+
+    fn allows_reproposal(&self, _height: crate::types::Height) -> bool {
+        self.allows_reproposal
     }
 }
 

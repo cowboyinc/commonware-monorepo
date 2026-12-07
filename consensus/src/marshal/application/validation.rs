@@ -43,30 +43,35 @@ fn is_at_epoch_boundary<ES: Epocher>(epocher: &ES, block_height: Height, epoch: 
 
 /// Returns true when a verify-time re-proposal is valid for the given epoch.
 ///
-/// Re-proposals are only valid for the last block of the epoch.
+/// Re-proposals are valid for the last block of the epoch, and for any other
+/// block when the application allows it (`allowed`, from
+/// [`crate::Application::allows_reproposal`]).
 #[inline]
 pub(crate) fn is_valid_reproposal_at_verify<ES: Epocher>(
     epocher: &ES,
     block_height: Height,
     epoch: Epoch,
+    allowed: bool,
 ) -> bool {
-    is_at_epoch_boundary(epocher, block_height, epoch)
+    allowed || is_at_epoch_boundary(epocher, block_height, epoch)
 }
 
 /// Infers whether a certify-time block should be treated as a re-proposal.
 ///
 /// During certification we may only have the block's embedded round, not the
 /// consensus context used at verify time. We treat the block as a re-proposal
-/// when it is an epoch-boundary block, the certify view is later than the
-/// embedded view, and both rounds are in the same epoch.
+/// when it is an epoch-boundary block (or the application allows re-proposing it,
+/// `allowed`), the certify view is later than the embedded view, and both rounds
+/// are in the same epoch.
 #[inline]
 pub(crate) fn is_inferred_reproposal_at_certify<ES: Epocher>(
     epocher: &ES,
     block_height: Height,
     embedded_round: Round,
     certify_round: Round,
+    allowed: bool,
 ) -> bool {
-    is_at_epoch_boundary(epocher, block_height, embedded_round.epoch())
+    (allowed || is_at_epoch_boundary(epocher, block_height, embedded_round.epoch()))
         && certify_round.view() > embedded_round.view()
         && certify_round.epoch() == embedded_round.epoch()
 }
@@ -103,19 +108,30 @@ mod tests {
         assert!(is_valid_reproposal_at_verify(
             &epocher,
             Height::new(9),
-            Epoch::new(0)
+            Epoch::new(0),
+            false
         ));
         assert!(!is_valid_reproposal_at_verify(
             &epocher,
             Height::new(8),
-            Epoch::new(0)
+            Epoch::new(0),
+            false
+        ));
+
+        // An application that allows re-proposals makes any height valid.
+        assert!(is_valid_reproposal_at_verify(
+            &epocher,
+            Height::new(8),
+            Epoch::new(0),
+            true
         ));
 
         // Out-of-range epoch is never a valid re-proposal boundary.
         assert!(!is_valid_reproposal_at_verify(
             &epocher,
             Height::new(0),
-            Epoch::new(u64::MAX)
+            Epoch::new(u64::MAX),
+            false
         ));
     }
 
@@ -130,6 +146,7 @@ mod tests {
             Height::new(9),
             embedded,
             Round::new(Epoch::new(0), View::new(10)),
+            false,
         ));
 
         // Same view is not inferred as re-proposal.
@@ -138,6 +155,7 @@ mod tests {
             Height::new(9),
             embedded,
             Round::new(Epoch::new(0), View::new(9)),
+            false,
         ));
 
         // Cross-epoch is not inferred as re-proposal.
@@ -146,6 +164,7 @@ mod tests {
             Height::new(9),
             embedded,
             Round::new(Epoch::new(1), View::new(10)),
+            false,
         ));
 
         // Non-boundary block is not inferred as re-proposal, even with later view.
@@ -154,6 +173,32 @@ mod tests {
             Height::new(8),
             Round::new(Epoch::new(0), View::new(8)),
             Round::new(Epoch::new(0), View::new(9)),
+            false,
+        ));
+
+        // A non-boundary block the application allows is inferred from a later view...
+        assert!(is_inferred_reproposal_at_certify(
+            &epocher,
+            Height::new(8),
+            Round::new(Epoch::new(0), View::new(8)),
+            Round::new(Epoch::new(0), View::new(9)),
+            true,
+        ));
+
+        // ...but never from the same view or across epochs.
+        assert!(!is_inferred_reproposal_at_certify(
+            &epocher,
+            Height::new(8),
+            Round::new(Epoch::new(0), View::new(8)),
+            Round::new(Epoch::new(0), View::new(8)),
+            true,
+        ));
+        assert!(!is_inferred_reproposal_at_certify(
+            &epocher,
+            Height::new(8),
+            Round::new(Epoch::new(0), View::new(8)),
+            Round::new(Epoch::new(1), View::new(9)),
+            true,
         ));
     }
 
