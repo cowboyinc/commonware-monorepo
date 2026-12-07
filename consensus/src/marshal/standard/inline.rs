@@ -427,9 +427,15 @@ where
             // - Re-proposals skip normal parent/height checks because:
             //   1) the block was already verified when originally proposed
             //   2) parent-child checks would fail by construction when parent == block
-            let Some(decision) =
-                precheck_epoch_and_reproposal(&epocher, &mut marshal, &context, digest, block)
-                    .await
+            let Some(decision) = precheck_epoch_and_reproposal(
+                &epocher,
+                &mut marshal,
+                &context,
+                digest,
+                block,
+                |_| false,
+            )
+            .await
             else {
                 return;
             };

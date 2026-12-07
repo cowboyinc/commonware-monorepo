@@ -525,6 +525,7 @@ where
                 block.height(),
                 embedded_context.round,
                 round,
+                false,
             );
             if is_reproposal {
                 // Certifier holds a notarization for this block, so route
@@ -953,7 +954,12 @@ where
                         },
                     };
 
-                    if !is_valid_reproposal_at_verify(&epocher, block.height(), round.epoch()) {
+                    if !is_valid_reproposal_at_verify(
+                        &epocher,
+                        block.height(),
+                        round.epoch(),
+                        false,
+                    ) {
                         debug!(
                             height = %block.height(),
                             "re-proposal is not at epoch boundary"

@@ -7,7 +7,7 @@ use crate::{
         standard::Standard,
     },
     simplex::types::Context,
-    types::{Epocher, Round},
+    types::{Epocher, Height, Round},
     Application, Block, Epochable,
 };
 use commonware_cryptography::certificate::Scheme;
@@ -71,6 +71,7 @@ pub(super) async fn precheck_epoch_and_reproposal<ES, S, B>(
     context: &Context<B::Digest, S::PublicKey>,
     digest: B::Digest,
     block: B,
+    allows_reproposal: impl FnOnce(Height) -> bool,
 ) -> Option<Decision<B>>
 where
     ES: Epocher,
@@ -91,10 +92,11 @@ where
     // 1. The block was already verified when originally proposed.
     // 2. Parent-child checks would fail by construction when parent == block.
     if digest == context.parent.1 {
-        if !is_valid_reproposal_at_verify(epocher, block.height(), context.epoch()) {
+        let allowed = allows_reproposal(block.height());
+        if !is_valid_reproposal_at_verify(epocher, block.height(), context.epoch(), allowed) {
             debug!(
                 height = %block.height(),
-                "re-proposal is not at epoch boundary"
+                "re-proposal is not at epoch boundary and not allowed by the application"
             );
             return Some(Decision::Complete(false));
         }

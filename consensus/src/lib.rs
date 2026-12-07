@@ -296,5 +296,21 @@ stability_scope!(ALPHA, cfg(not(target_arch = "wasm32")) {
             context: (E, Self::Context),
             ancestry: impl Ancestry<Self::Block>,
         ) -> impl Future<Output = bool> + Send;
+
+        /// Whether a block at `height` that is not the last block of its epoch may be
+        /// re-proposed: proposed again, in a later view, as its own child.
+        ///
+        /// A re-proposal finalizes a notarized block whose own view missed finalization
+        /// without anyone building, executing, or attesting on top of it. When this returns
+        /// `true` and the application declines to build on a parent that is not yet
+        /// finalized locally, [`marshal::standard::Deferred`] re-proposes that parent, and
+        /// verification and certification accept such re-proposals.
+        ///
+        /// This decides proposal validity, so it must be a deterministic function of
+        /// `height` that every participant agrees on (for example an activation height).
+        /// Defaults to `false`: only epoch-boundary blocks are re-proposed.
+        fn allows_reproposal(&self, _height: Height) -> bool {
+            false
+        }
     }
 });
