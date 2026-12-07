@@ -343,6 +343,7 @@ where
                 block.height(),
                 embedded_context.round,
                 round,
+                marshaled.application.allows_reproposal(block.height()),
             );
             if is_reproposal {
                 // Certifier holds a notarization for this block, so route
@@ -580,6 +581,8 @@ where
                 return;
             }
 
+            // Kept for a re-proposal if the application declines to build.
+            let reproposal_candidate = parent.clone();
             let ancestor_stream = marshal.ancestor_stream(
                 Arc::new(runtime_context.child("ancestor_stream")),
                 [parent],
@@ -599,9 +602,23 @@ where
                     debug!(reason = "consensus dropped receiver", "skipping proposal");
                     return;
                 },
-                result = build_request => match result {
-                    Some(block) => block,
-                    None => {
+                result = build_request => result,
+            };
+            let built_block = match built_block {
+                Some(block) => block,
+                None => {
+                    // The application declined to build on this parent. If the
+                    // parent is not finalized here and the application allows it,
+                    // re-propose the parent instead of skipping: finalizing the
+                    // re-proposal finalizes the parent itself, so a notarized block
+                    // whose own view missed finalization never needs a child built
+                    // on top of it to become final.
+                    let parent_height = reproposal_candidate.height();
+                    let finalized_here = marshal
+                        .get_processed_height()
+                        .await
+                        .is_some_and(|processed| processed >= parent_height);
+                    if finalized_here || !application.allows_reproposal(parent_height) {
                         debug!(
                             ?parent_commitment,
                             reason = "block building failed",
@@ -609,7 +626,28 @@ where
                         );
                         return;
                     }
-                },
+                    let digest = reproposal_candidate.digest();
+                    if !marshal
+                        .verified(consensus_context.round, reproposal_candidate)
+                        .await
+                    {
+                        debug!(
+                            round = ?consensus_context.round,
+                            ?digest,
+                            "marshal rejected re-proposed parent block"
+                        );
+                        return;
+                    }
+                    let success = tx.send_lossy(digest);
+                    debug!(
+                        round = ?consensus_context.round,
+                        ?digest,
+                        %parent_height,
+                        success,
+                        "re-proposed unfinalized parent block"
+                    );
+                    return;
+                }
             };
             build_timer.observe(&runtime_context);
 
@@ -686,12 +724,14 @@ where
                 // Re-proposals return early and skip normal parent/height checks
                 // because they were already verified when originally proposed and
                 // parent-child checks would fail by construction when parent == block.
+                let application = marshaled.application.clone();
                 let Some(decision) = precheck_epoch_and_reproposal(
                     &marshaled.epocher,
                     &mut marshal,
                     &context,
                     digest,
                     block,
+                    move |height| application.allows_reproposal(height),
                 )
                 .await
                 else {
@@ -1439,6 +1479,137 @@ mod tests {
     #[test_traced("WARN")]
     fn test_dropped_certification_abandons_embedded_context_verify() {
         assert_dropped_certification_abandons_app_verify(false);
+    }
+
+    /// Sets up one validator's marshal with a non-boundary parent at height 1
+    /// (verified at view 1) and returns a `Deferred` around `app`, the parent's
+    /// digest and this validator's key.
+    async fn reproposal_fixture(
+        context: &mut deterministic::Context,
+        app: MockVerifyingApp<B, S>,
+    ) -> (
+        Deferred<deterministic::Context, S, MockVerifyingApp<B, S>, B, FixedEpocher>,
+        <B as Digestible>::Digest,
+        <S as commonware_cryptography::certificate::Scheme>::PublicKey,
+    ) {
+        let Fixture {
+            participants,
+            schemes,
+            ..
+        } = bls12381_threshold_vrf::fixture::<V, _>(context, NAMESPACE, NUM_VALIDATORS);
+        let mut oracle = setup_network_with_participants(
+            context.child("network"),
+            NZUsize!(1),
+            participants.clone(),
+        )
+        .await;
+        let me = participants[0].clone();
+        let setup = StandardHarness::setup_validator(
+            context.child("validator").with_attribute("index", 0),
+            &mut oracle,
+            me.clone(),
+            ConstantProvider::new(schemes[0].clone()),
+        )
+        .await;
+        let marshal = setup.mailbox;
+        let genesis = make_raw_block(Sha256::hash(b""), Height::zero(), 0);
+        let parent = make_raw_block(genesis.digest(), Height::new(1), 100);
+        let parent_digest = parent.digest();
+        assert!(
+            marshal
+                .verified(Round::new(Epoch::zero(), View::new(1)), parent)
+                .await
+        );
+        let marshaled = Deferred::new(
+            context.child("deferred"),
+            app,
+            marshal,
+            FixedEpocher::new(BLOCKS_PER_EPOCH),
+        );
+        (marshaled, parent_digest, me)
+    }
+
+    /// A leader whose application declines to build on an unfinalized,
+    /// non-boundary parent re-proposes that parent when the application allows
+    /// re-proposals, and skips the view (drops the receiver) when it doesn't.
+    #[test_traced("WARN")]
+    fn test_propose_reproposes_unfinalized_parent_only_when_allowed() {
+        for allowed in [true, false] {
+            let runner = deterministic::Runner::timed(Duration::from_secs(30));
+            runner.start(|mut context| async move {
+                let app = if allowed {
+                    MockVerifyingApp::new().with_reproposal_allowed()
+                } else {
+                    MockVerifyingApp::new()
+                };
+                let (mut marshaled, parent_digest, me) =
+                    reproposal_fixture(&mut context, app).await;
+                let ctx = Ctx {
+                    round: Round::new(Epoch::zero(), View::new(3)),
+                    leader: me,
+                    parent: (View::new(1), parent_digest),
+                };
+                let proposal = marshaled.propose(ctx).await.await;
+                if allowed {
+                    assert_eq!(proposal.expect("re-proposal"), parent_digest);
+                } else {
+                    assert!(
+                        proposal.is_err(),
+                        "no re-proposal without the application's leave"
+                    );
+                }
+            });
+        }
+    }
+
+    /// A non-boundary re-proposal (`digest == context.parent`) verifies only
+    /// when the application allows re-proposals at that height.
+    #[test_traced("WARN")]
+    fn test_verify_accepts_non_boundary_reproposal_only_when_allowed() {
+        for allowed in [true, false] {
+            let runner = deterministic::Runner::timed(Duration::from_secs(30));
+            runner.start(|mut context| async move {
+                let app = if allowed {
+                    MockVerifyingApp::new().with_reproposal_allowed()
+                } else {
+                    MockVerifyingApp::new()
+                };
+                let (mut marshaled, parent_digest, me) =
+                    reproposal_fixture(&mut context, app).await;
+                let ctx = Ctx {
+                    round: Round::new(Epoch::zero(), View::new(3)),
+                    leader: me,
+                    parent: (View::new(1), parent_digest),
+                };
+                let verdict = marshaled.verify(ctx, parent_digest).await.await;
+                assert_eq!(verdict.expect("verify resolves"), allowed);
+            });
+        }
+    }
+
+    /// Certification without a prior verify infers a non-boundary re-proposal
+    /// (the block certified in a later view than it embeds) when allowed.
+    #[test_traced("WARN")]
+    fn test_certify_infers_allowed_non_boundary_reproposal() {
+        let runner = deterministic::Runner::timed(Duration::from_secs(30));
+        runner.start(|mut context| async move {
+            let (mut marshaled, parent_digest, _) = reproposal_fixture(
+                &mut context,
+                MockVerifyingApp::new()
+                    .with_reproposal_allowed()
+                    .with_verify_result_false(),
+            )
+            .await;
+            // The application would reject the block outright, so `true` can
+            // only come from the inferred re-proposal path.
+            let certified = marshaled
+                .certify(Round::new(Epoch::zero(), View::new(3)), parent_digest)
+                .await;
+            select! {
+                result = certified => assert!(result.expect("certify resolves")),
+                _ = context.sleep(Duration::from_secs(5)) => panic!("certify timed out"),
+            }
+        });
     }
 
     /// Regression: when marshal holds a verified block for a round from a
