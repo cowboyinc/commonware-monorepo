@@ -359,8 +359,21 @@ where
             let verify_rx = marshaled
                 .deferred_verify(embedded_context, block, Stage::Certified)
                 .await;
-            if let Ok(result) = verify_rx.await {
-                tx.send_lossy(result);
+            // Drop `verify_rx` as soon as consensus drops our receiver, so the
+            // verification task sees its own receiver close and stops the
+            // application's verify instead of running it to completion.
+            select! {
+                _ = tx.closed() => {
+                    debug!(
+                        reason = "consensus dropped receiver",
+                        "abandoning certification"
+                    );
+                },
+                result = verify_rx => {
+                    if let Ok(result) = result {
+                        tx.send_lossy(result);
+                    }
+                },
             }
         });
         rx
@@ -633,7 +646,7 @@ where
         // entry even while the optimistic block subscription is still waiting locally.
         // This lets `certify` take the task and bump a round-bound notarized fetch
         // via `hint_notarized`.
-        let (task_tx, task_rx) = oneshot::channel();
+        let (mut task_tx, task_rx) = oneshot::channel();
         self.verification_tasks.insert(round, digest, task_rx);
 
         let (mut tx, rx) = oneshot::channel();
@@ -722,8 +735,23 @@ where
                     .deferred_verify(context, block, Stage::Verified)
                     .await;
                 tx.send_lossy(true);
-                if let Ok(result) = deferred_rx.await {
-                    task_tx.send_lossy(result);
+                // Once nothing can consume the verdict (the task was pruned,
+                // or `certify` took it and consensus then dropped the
+                // certification), drop `deferred_rx` so the verification task
+                // stops the application's verify instead of running it to
+                // completion.
+                select! {
+                    _ = task_tx.closed() => {
+                        debug!(
+                            reason = "verification task receiver dropped",
+                            "abandoning deferred verification"
+                        );
+                    },
+                    result = deferred_rx => {
+                        if let Ok(result) = result {
+                            task_tx.send_lossy(result);
+                        }
+                    },
                 }
         });
         rx
@@ -1319,6 +1347,98 @@ mod tests {
                 },
             }
         });
+    }
+
+    /// Dropping the certification abandons the application's verify. An
+    /// application may hold `verify` open while it cannot judge the block yet
+    /// (its parent is not applied locally); returning `false` instead would
+    /// journal a failed certification and get honest peers that serve the
+    /// view's notarization blocked. Once consensus drops the certification
+    /// (the view was finalized past or pruned) nothing can use the verdict,
+    /// so the pending `verify` must be dropped rather than left running.
+    /// `existing_task` covers `verify` then `certify`; otherwise `certify`
+    /// runs from the block's embedded context.
+    fn assert_dropped_certification_abandons_app_verify(existing_task: bool) {
+        let runner = deterministic::Runner::timed(Duration::from_secs(30));
+        runner.start(|mut context| async move {
+            let Fixture {
+                participants,
+                schemes,
+                ..
+            } = bls12381_threshold_vrf::fixture::<V, _>(&mut context, NAMESPACE, NUM_VALIDATORS);
+            let mut oracle = setup_network_with_participants(
+                context.child("network"),
+                NZUsize!(1),
+                participants.clone(),
+            )
+            .await;
+
+            let me = participants[0].clone();
+            let setup = StandardHarness::setup_validator(
+                context.child("validator").with_attribute("index", 0),
+                &mut oracle,
+                me.clone(),
+                ConstantProvider::new(schemes[0].clone()),
+            )
+            .await;
+            let marshal = setup.mailbox;
+            let buffer = setup.extra;
+
+            let genesis = make_raw_block(Sha256::hash(b""), Height::zero(), 0);
+            let (mock_app, verify_started, release_verify): (GatedVerifyingApp<B, S>, _, _) =
+                GatedVerifyingApp::new();
+            let mut marshaled = Deferred::new(
+                context.child("deferred"),
+                mock_app,
+                marshal.clone(),
+                FixedEpocher::new(BLOCKS_PER_EPOCH),
+            );
+
+            let parent = make_raw_block(genesis.digest(), Height::new(1), 100);
+            let parent_digest = parent.digest();
+            let child_round = Round::new(Epoch::zero(), View::new(2));
+            let child_ctx = Ctx {
+                round: child_round,
+                leader: me,
+                parent: (View::new(1), parent_digest),
+            };
+            let child = B::new::<Sha256>(child_ctx.clone(), parent_digest, Height::new(2), 200);
+            let child_digest = child.digest();
+            assert!(buffer
+                .broadcast(commonware_p2p::Recipients::Some(vec![]), parent)
+                .accepted());
+            assert!(buffer
+                .broadcast(commonware_p2p::Recipients::Some(vec![]), child)
+                .accepted());
+
+            if existing_task {
+                let optimistic = marshaled.verify(child_ctx, child_digest).await;
+                assert!(optimistic.await.expect("optimistic verify resolves"));
+            }
+            let certify_rx = marshaled.certify(child_round, child_digest).await;
+            verify_started
+                .await
+                .expect("certification reaches the application's verify");
+            assert!(!release_verify.is_closed(), "verify is pending");
+
+            // Consensus drops the certification while verify is still pending.
+            drop(certify_rx);
+            context.sleep(Duration::from_millis(100)).await;
+            assert!(
+                release_verify.is_closed(),
+                "the application's verify must be dropped with the certification"
+            );
+        });
+    }
+
+    #[test_traced("WARN")]
+    fn test_dropped_certification_abandons_existing_verify_task() {
+        assert_dropped_certification_abandons_app_verify(true);
+    }
+
+    #[test_traced("WARN")]
+    fn test_dropped_certification_abandons_embedded_context_verify() {
+        assert_dropped_certification_abandons_app_verify(false);
     }
 
     /// Regression: when marshal holds a verified block for a round from a
