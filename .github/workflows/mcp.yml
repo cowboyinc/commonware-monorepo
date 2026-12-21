@@ -19,7 +19,7 @@ defaults:
 
 jobs:
   Lint:
-    runs-on: ubuntu-latest
+    runs-on: cowboy-16c-bm
     timeout-minutes: 10
     steps:
       - name: Checkout repository
@@ -42,7 +42,7 @@ jobs:
         run: npm run lint
 
   Build:
-    runs-on: ubuntu-latest
+    runs-on: cowboy-16c-bm
     timeout-minutes: 10
     steps:
       - name: Checkout repository
@@ -62,7 +62,7 @@ jobs:
         run: npm run build
 
   Test:
-    runs-on: ubuntu-latest
+    runs-on: cowboy-16c-bm
     timeout-minutes: 10
     steps:
       - name: Checkout repository
@@ -82,7 +82,7 @@ jobs:
         run: npm test
 
   Lock:
-    runs-on: ubuntu-latest
+    runs-on: cowboy-16c-bm
     timeout-minutes: 10
     steps:
       - name: Checkout repository
@@ -109,7 +109,7 @@ jobs:
           echo "✓ package-lock.json remained unchanged after npm ci"
 
   Integration:
-    runs-on: ubuntu-latest
+    runs-on: cowboy-16c-bm
     timeout-minutes: 10
     steps:
       - name: Checkout repository

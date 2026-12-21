@@ -11,7 +11,7 @@ permissions:
 jobs:
   conformance-label-check:
     name: Conformance Label Check
-    runs-on: ubuntu-latest
+    runs-on: cowboy-16c-bm
     steps:
       - name: Checkout repository
         uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4
