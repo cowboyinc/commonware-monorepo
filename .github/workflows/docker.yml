@@ -24,7 +24,7 @@ env:
 jobs:
   prepare:
     name: Prepare Bake
-    runs-on: ubuntu-latest
+    runs-on: cowboy-16c-bm
     permissions:
       packages: write
     outputs:
@@ -71,7 +71,7 @@ jobs:
 
   build:
     name: Build Image (${{ needs.prepare.outputs.target }} - ${{ matrix.platform }})
-    runs-on: ${{ matrix.platform == 'linux/amd64' && 'ubuntu-latest' || 'ubuntu-22.04-arm' }}
+    runs-on: ${{ matrix.platform == 'linux/amd64' && 'cowboy-16c-bm' || 'ubuntu-22.04-arm' }}
     permissions:
       packages: write
     needs:
@@ -82,6 +82,7 @@ jobs:
         platform: ${{ fromJson(needs.prepare.outputs.matrix) }}
     steps:
       - name: Free Disk Space (Ubuntu)
+        if: runner.environment == 'github-hosted'
         uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be # v1.3.1
         with:
           large-packages: false
@@ -129,7 +130,7 @@ jobs:
 
   merge:
     name: Publish Manifest (${{ needs.prepare.outputs.target }})
-    runs-on: ubuntu-latest
+    runs-on: cowboy-16c-bm
     permissions:
       packages: write
     needs:

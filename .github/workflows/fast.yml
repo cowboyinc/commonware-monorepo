@@ -26,11 +26,11 @@ jobs:
     strategy:
       matrix:
         include:
-          - os: ubuntu-latest
+          - os: cowboy-16c-bm
             flags: "--features commonware-runtime/iouring-storage"
-          - os: ubuntu-latest
+          - os: cowboy-16c-bm
             flags: "--features commonware-runtime/iouring-network"
-          - os: ubuntu-latest
+          - os: cowboy-16c-bm
             flags: ""
           - os: windows-latest
             flags: ""
@@ -64,7 +64,7 @@ jobs:
     timeout-minutes: 60
     strategy:
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [cowboy-16c-bm, windows-latest, macos-latest]
         partition: [1, 2]
         flags:
           - "--features commonware-runtime/iouring-storage"
@@ -109,7 +109,7 @@ jobs:
     strategy:
       matrix:
         include:
-          - os: ubuntu-latest
+          - os: cowboy-16c-bm
             package: commonware-runtime
             flags: "--features commonware-runtime/external"
           - os: windows-latest
@@ -136,7 +136,7 @@ jobs:
 
   Stability:
     name: "Stability (${{ matrix.level }})"
-    runs-on: ubuntu-latest
+    runs-on: cowboy-16c-bm
     timeout-minutes: 30
     strategy:
       matrix:
@@ -159,7 +159,7 @@ jobs:
 
   Unstable-Public:
     name: "Unstable Public"
-    runs-on: ubuntu-latest
+    runs-on: cowboy-16c-bm
     timeout-minutes: 30
     steps:
     - name: Checkout repository
@@ -181,7 +181,7 @@ jobs:
 
   Tests-Gate:
     name: "Fast-Tests"
-    runs-on: ubuntu-latest
+    runs-on: cowboy-16c-bm
     needs: [Tests, Tests-Subset, Stability, Unstable-Public]
     if: always()
     steps:
@@ -206,7 +206,7 @@ jobs:
           echo "All tests passed!"
 
   Dependencies:
-    runs-on: ubuntu-latest
+    runs-on: cowboy-16c-bm
     timeout-minutes: 20
     steps:
     - name: Checkout repository
@@ -226,7 +226,7 @@ jobs:
       run: just udeps
 
   Lock:
-    runs-on: ubuntu-latest
+    runs-on: cowboy-16c-bm
     timeout-minutes: 30
     steps:
     - name: Checkout repository
@@ -248,7 +248,7 @@ jobs:
         echo "✓ Cargo.lock remained unchanged after building everything"
 
   Docs:
-    runs-on: ubuntu-latest
+    runs-on: cowboy-16c-bm
     timeout-minutes: 10
     steps:
     - name: Checkout repository
@@ -271,7 +271,7 @@ jobs:
         echo "✓ Generated docs assets remained unchanged after running make"
 
   WASM:
-    runs-on: ubuntu-latest
+    runs-on: cowboy-16c-bm
     timeout-minutes: 10
     steps:
     - name: Checkout repository
@@ -296,7 +296,7 @@ jobs:
       run: cargo rustc --target wasm32-unknown-unknown --release --manifest-path storage/Cargo.toml --crate-type cdylib && du -h "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/release/commonware_storage.wasm"
 
   no_std:
-    runs-on: ubuntu-latest
+    runs-on: cowboy-16c-bm
     timeout-minutes: 30
     steps:
     - name: Checkout repository
@@ -308,7 +308,7 @@ jobs:
 
   lint-toml:
     name: Lint Cargo.toml Files
-    runs-on: ubuntu-latest
+    runs-on: cowboy-16c-bm
     timeout-minutes: 30
     steps:
     - name: Checkout repository
@@ -324,7 +324,7 @@ jobs:
 
   lint-benchmark-names:
     name: Lint Benchmark Names
-    runs-on: ubuntu-latest
+    runs-on: cowboy-16c-bm
     timeout-minutes: 30
     steps:
     - name: Checkout repository
@@ -338,7 +338,7 @@ jobs:
 
   publish-order:
     name: Check Publish Order
-    runs-on: ubuntu-latest
+    runs-on: cowboy-16c-bm
     timeout-minutes: 10
     steps:
     - name: Checkout repository
@@ -350,7 +350,7 @@ jobs:
 
   zepter:
     name: Feature Propagation
-    runs-on: ubuntu-latest
+    runs-on: cowboy-16c-bm
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4
         with:
@@ -366,7 +366,7 @@ jobs:
 
   build:
     name: "Build (toolchain: ${{ matrix.toolchain }})"
-    runs-on: ubuntu-latest
+    runs-on: cowboy-16c-bm
     timeout-minutes: 30
     strategy:
       fail-fast: false
